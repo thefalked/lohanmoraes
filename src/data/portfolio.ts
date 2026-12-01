@@ -78,8 +78,8 @@ export function showQuoteUrl(packageTitle: string): string {
 
 export const site = {
   name: "Lohan Moraes",
-  tagline: "Shows ao vivo",
-  roles: ["Shows ao vivo"],
+  tagline: "Cantor",
+  roles: ["Cantor"],
   heroImage: "/photos/hero-lohan.jpeg",
   logoImage: "/photos/lohan-logo.png",
   brand: "LMart",
