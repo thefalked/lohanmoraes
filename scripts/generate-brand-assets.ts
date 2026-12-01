@@ -3,13 +3,13 @@ import sharp from "sharp";
 const LOGO_SOURCE = "imgs/logo.jpeg";
 const LOGO_PUBLIC = "public/photos/lohan-logo.png";
 const HERO_SOURCE = "public/photos/hero-lohan.jpeg";
-const OG_OUTPUT = "public/og-card.jpg";
+const OG_OUTPUT = "public/og-card-v2.jpg";
 const SURFACE = { r: 10, g: 10, b: 10, alpha: 1 };
 const ACCENT = "#E022B7";
 const OG_WIDTH = 1200;
 const OG_HEIGHT = 630;
 const BLACK_THRESHOLD = 25;
-const FAVICON_SIZE = 192;
+const FAVICON_SIZES = [16, 32, 180, 192, 512] as const;
 
 async function loadInvertedLogoPng(): Promise<Buffer> {
   return sharp(LOGO_SOURCE).negate({ alpha: false }).png().toBuffer();
@@ -41,23 +41,40 @@ async function removeNearBlackBackground(input: Buffer): Promise<Buffer> {
 }
 
 function ogTypeOverlaySvg(): Buffer {
+  // Matches hero stage-glow / stage-glow-strong + radial wash.
   const svg = `
 <svg width="${OG_WIDTH}" height="${OG_HEIGHT}" viewBox="0 0 ${OG_WIDTH} ${OG_HEIGHT}" xmlns="http://www.w3.org/2000/svg">
   <defs>
+    <radialGradient id="wash" cx="70%" cy="20%" r="55%">
+      <stop offset="0%" stop-color="rgb(224,34,183)" stop-opacity="0.22"/>
+      <stop offset="60%" stop-color="rgb(224,34,183)" stop-opacity="0"/>
+    </radialGradient>
     <linearGradient id="scrim" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="rgb(10,10,10)" stop-opacity="0.05"/>
-      <stop offset="48%" stop-color="rgb(10,10,10)" stop-opacity="0.18"/>
-      <stop offset="78%" stop-color="rgb(10,10,10)" stop-opacity="0.62"/>
-      <stop offset="100%" stop-color="rgb(10,10,10)" stop-opacity="0.94"/>
+      <stop offset="0%" stop-color="rgb(10,10,10)" stop-opacity="0.1"/>
+      <stop offset="45%" stop-color="rgb(10,10,10)" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="rgb(10,10,10)" stop-opacity="0.9"/>
     </linearGradient>
-    <linearGradient id="side" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="rgb(10,10,10)" stop-opacity="0.5"/>
-      <stop offset="38%" stop-color="rgb(10,10,10)" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="rgb(10,10,10)" stop-opacity="0"/>
-    </linearGradient>
+    <filter id="roleGlow" x="-40%" y="-80%" width="180%" height="260%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="titleGlow" x="-20%" y="-40%" width="140%" height="200%">
+      <feFlood flood-color="${ACCENT}" flood-opacity="0.85" result="color"/>
+      <feComposite in="color" in2="SourceAlpha" operator="in" result="glowSrc"/>
+      <feGaussianBlur in="glowSrc" stdDeviation="3" result="soft"/>
+      <feGaussianBlur in="glowSrc" stdDeviation="10" result="wide"/>
+      <feMerge>
+        <feMergeNode in="wide"/>
+        <feMergeNode in="soft"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
   </defs>
+  <rect width="100%" height="100%" fill="url(#wash)"/>
   <rect width="100%" height="100%" fill="url(#scrim)"/>
-  <rect width="100%" height="100%" fill="url(#side)"/>
   <text
     x="64"
     y="498"
@@ -66,6 +83,7 @@ function ogTypeOverlaySvg(): Buffer {
     font-size="26"
     font-weight="600"
     letter-spacing="6"
+    filter="url(#roleGlow)"
   >CANTOR</text>
   <text
     x="64"
@@ -75,6 +93,7 @@ function ogTypeOverlaySvg(): Buffer {
     font-size="78"
     font-weight="700"
     letter-spacing="2"
+    filter="url(#titleGlow)"
   >LOHAN MORAES</text>
 </svg>`;
 
@@ -120,39 +139,58 @@ async function heroOgImage(transparentLogo: Buffer) {
     .jpeg({ quality: 92, mozjpeg: true, chromaSubsampling: "4:4:4" });
 }
 
+async function guitarFaviconSquare(transparentLogo: Buffer, size: number): Promise<Buffer> {
+  const mark = await sharp(transparentLogo)
+    .resize(Math.round(size * 0.88), Math.round(size * 0.88), {
+      fit: "contain",
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    })
+    .png()
+    .toBuffer();
+
+  const wash = Buffer.from(`
+<svg width="${size}" height="${size}" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="wash" cx="50%" cy="48%" r="52%">
+      <stop offset="0%" stop-color="${ACCENT}" stop-opacity="0.28"/>
+      <stop offset="70%" stop-color="${ACCENT}" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="100%" height="100%" fill="rgb(10,10,10)"/>
+  <rect width="100%" height="100%" fill="url(#wash)"/>
+</svg>`);
+
+  return sharp(wash)
+    .composite([{ input: mark, gravity: "center" }])
+    .png()
+    .toBuffer();
+}
+
 async function main() {
   const invertedLogo = await loadInvertedLogoPng();
   const transparentLogo = await removeNearBlackBackground(invertedLogo);
   await sharp(transparentLogo).toFile(LOGO_PUBLIC);
 
-  const meta = await sharp(invertedLogo).metadata();
-  const width = meta.width ?? 300;
-  const height = meta.height ?? 168;
-
   const ogBuffer = await (await heroOgImage(transparentLogo)).toBuffer();
   await sharp(ogBuffer).toFile(OG_OUTPUT);
 
-  async function logoOnSquare(size: number, paddingRatio = 0.04) {
-    const inner = size * (1 - paddingRatio * 2);
-    const scale = Math.min(inner / width, inner / height);
-    const resized = await sharp(invertedLogo)
-      .resize(Math.round(width * scale), Math.round(height * scale))
-      .png()
-      .toBuffer();
+  const squareBuffer = await guitarFaviconSquare(transparentLogo, 512);
 
-    return sharp({
-      create: { width: size, height: size, channels: 4, background: SURFACE },
-    }).composite([{ input: resized, gravity: "center" }]);
+  for (const size of FAVICON_SIZES) {
+    const out =
+      size === 180
+        ? "public/apple-touch-icon.png"
+        : size === 32
+          ? "public/favicon.png"
+          : `public/favicon-${size}x${size}.png`;
+    await sharp(squareBuffer).resize(size, size).png().toFile(out);
   }
 
-  const iconBase = 512;
-  const squareBuffer = await (await logoOnSquare(iconBase)).png().toBuffer();
-
-  await sharp(squareBuffer).resize(FAVICON_SIZE, FAVICON_SIZE).png().toFile("public/favicon.png");
-  await sharp(squareBuffer).resize(180, 180).png().toFile("public/apple-touch-icon.png");
+  // Multi-size ICO for legacy tab/bookmark requests at /favicon.ico
+  await sharp(squareBuffer).resize(32, 32).toFile("public/favicon.ico");
 
   console.log(
-    `Generated public/photos/lohan-logo.png (transparent), public/favicon.png, public/apple-touch-icon.png, ${OG_OUTPUT}`,
+    `Generated public/photos/lohan-logo.png (transparent), favicons (16/32/180/192/512 + ico), ${OG_OUTPUT}`,
   );
 }
 
